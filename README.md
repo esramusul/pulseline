@@ -57,7 +57,7 @@ flowchart LR
 
 ### Steps
 ```bash
-git clone https://github.com/<your-username>/pulseline.git
+git clone https://github.com/esramusul/pulseline.git
 cd pulseline
 npm install
 cp .env.local.example .env.local

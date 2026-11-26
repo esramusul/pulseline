@@ -465,7 +465,7 @@ export default function Home() {
               onClick={() => setLang(lang === "en" ? "tr" : "en")}
               className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
-              {lang.toUpperCase()}
+              {lang === "en" ? "Protocols: EN" : "Protokoller: TR"}
             </button>
 
             <button
