@@ -12,8 +12,33 @@ export interface IncidentEntry {
   syncedToCloud: boolean;
 }
 
+export type TriageSeverity = "RED" | "YELLOW" | "GREEN";
+
+export interface SurvivorProfile {
+  id: string;
+  name: string;
+  severity: TriageSeverity;
+  note: string;
+}
+
 const INCIDENTS_KEY = "pulseline_incidents_v1";
 const TELEMETRY_KEY = "pulseline_telemetry_v1";
+const SURVIVORS_KEY = "pulseline_survivors_v1";
+
+const DEFAULT_SURVIVORS: SurvivorProfile[] = [
+  {
+    id: "s-1",
+    name: "Mother (72)",
+    severity: "RED",
+    note: "Limited mobility, needs assistance evacuating",
+  },
+  {
+    id: "s-2",
+    name: "Me",
+    severity: "GREEN",
+    note: "Uninjured, able to assist",
+  },
+];
 
 export function loadIncidents(): IncidentEntry[] {
   if (typeof window === "undefined") return [];
@@ -48,6 +73,27 @@ export function saveTelemetryLog(entries: HybridTelemetry[]): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(TELEMETRY_KEY, JSON.stringify(entries.slice(0, 20)));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadSurvivors(): SurvivorProfile[] {
+  if (typeof window === "undefined") return DEFAULT_SURVIVORS;
+  try {
+    const raw = localStorage.getItem(SURVIVORS_KEY);
+    if (!raw) return DEFAULT_SURVIVORS;
+    const parsed = JSON.parse(raw) as SurvivorProfile[];
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_SURVIVORS;
+  } catch {
+    return DEFAULT_SURVIVORS;
+  }
+}
+
+export function saveSurvivors(entries: SurvivorProfile[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(SURVIVORS_KEY, JSON.stringify(entries.slice(0, 20)));
   } catch {
     // ignore quota errors
   }

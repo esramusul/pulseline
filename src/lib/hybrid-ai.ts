@@ -181,22 +181,100 @@ export async function generateHybridResponse(
 export async function runEmergencyTriage(
   situation: string,
   protocolContext: { titleEn: string; stepsEn: string[]; doNotEn: string[] },
-  mode: HybridModeOption = "PREFER_ON_DEVICE"
+  mode: HybridModeOption = "PREFER_ON_DEVICE",
+  survivorsSummary?: string
 ): Promise<HybridGenerationResult> {
   const groundedPrompt = [
     "You are PulseLine, a calm offline-first disaster guidance assistant.",
-    "STRICT SAFETY RULE: Only adapt and present steps from the VERIFIED PROTOCOL below. Do NOT invent new medical procedures or medications. Keep it under 90 words, calm, clear, numbered 1-3, in English.",
+    "STRICT SAFETY RULE: Only adapt and present steps from the VERIFIED PROTOCOL below. Do NOT invent new medical procedures or medications. Keep it under 100 words, calm, clear, numbered 1-3, in English.",
     "",
     `VERIFIED PROTOCOL: ${protocolContext.titleEn}`,
     `STEPS: ${protocolContext.stepsEn.join(" | ")}`,
     `DO NOT: ${protocolContext.doNotEn.join(" | ")}`,
+    survivorsSummary ? `PEOPLE PRESENT: ${survivorsSummary}` : "",
     "",
     `USER SITUATION: ${situation}`,
     "",
-    "Respond with 3 short, calm, actionable steps tailored to the user's situation:",
-  ].join("\n");
+    "Respond with 3 short, calm, actionable steps tailored to the people present and their situation:",
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   return generateHybridResponse(groundedPrompt, mode);
+}
+
+/**
+ * Cloud Multimodal Vision Analysis: Uses ONLY_IN_CLOUD (Gemini 3.5 Flash Lite)
+ * to inspect a post-earthquake photo (structural crack, gas valve, debris hazard)
+ * once connectivity returns.
+ */
+export async function analyzeHazardPhotoInCloud(params: {
+  base64Data: string;
+  mimeType: string;
+  userNote: string;
+}): Promise<HybridGenerationResult> {
+  if (!isFirebaseConfigured()) {
+    throw new Error("Firebase is not configured.");
+  }
+
+  const wasOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
+  const start = performance.now();
+
+  const ai = getFirebaseAI();
+  const model = getGenerativeModel(ai, {
+    mode: InferenceMode.ONLY_IN_CLOUD,
+    inCloudParams: {
+      model: "gemini-3.5-flash-lite",
+    },
+  });
+
+  const prompt = [
+    "You are a post-earthquake safety visual triage assistant.",
+    "Analyze this photo cautiously. Do NOT claim structural engineering certification; advise evacuating and calling 112 if any doubt exists.",
+    "Return a concise assessment (under 90 words) with:",
+    "- Visual Hazard Level: HIGH / MEDIUM / LOW",
+    "- What Is Visible: 1 sentence",
+    "- Immediate Safety Action: 1-2 short steps",
+    params.userNote ? `User context: ${params.userNote}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const result = await model.generateContent([
+    prompt,
+    {
+      type: "inlineData",
+      inlineData: {
+        data: params.base64Data,
+        mimeType: params.mimeType,
+      },
+    },
+  ]);
+
+  const latencyMs = Math.round(performance.now() - start);
+  const response = result.response as unknown as {
+    text: () => string;
+    inferenceSource?: string;
+  };
+
+  const rawSource = response.inferenceSource;
+  const inferenceSource: HybridTelemetry["inferenceSource"] =
+    rawSource === InferenceSource.ON_DEVICE
+      ? "ON_DEVICE"
+      : rawSource === InferenceSource.IN_CLOUD
+      ? "IN_CLOUD"
+      : "IN_CLOUD";
+
+  return {
+    text: response.text(),
+    telemetry: {
+      inferenceSource,
+      requestedMode: "ONLY_IN_CLOUD",
+      latencyMs,
+      wasOnline,
+      timestamp: new Date().toLocaleTimeString(),
+    },
+  };
 }
 
 /**
@@ -210,6 +288,8 @@ export async function generateCloudSitRep(params: {
   peopleCount: string;
   gps?: string;
   timelineSummary?: string;
+  survivorsSummary?: string;
+  photoAssessment?: string;
 }): Promise<HybridGenerationResult> {
   const sitRepPrompt = [
     "You are an emergency dispatch assistant creating a concise, structured Situation Report (SitRep) for rescue teams.",
@@ -220,7 +300,9 @@ export async function generateCloudSitRep(params: {
     `Location Note: ${params.locationNote || "Not provided"}`,
     `GPS Coordinates: ${params.gps || "Unavailable"}`,
     `People Affected: ${params.peopleCount || "Unknown"}`,
+    params.survivorsSummary ? `Survivor Roster:\n${params.survivorsSummary}` : "",
     `Latest Report: ${params.situation}`,
+    params.photoAssessment ? `Cloud Visual Hazard Assessment:\n${params.photoAssessment}` : "",
     params.timelineSummary ? `Offline Event Timeline:\n${params.timelineSummary}` : "",
   ]
     .filter(Boolean)

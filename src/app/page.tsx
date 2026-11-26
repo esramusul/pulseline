@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import {
   Activity,
   AlertTriangle,
+  Camera,
   CheckCircle2,
   Circle,
   Clock,
@@ -17,17 +18,21 @@ import {
   Mic,
   MicOff,
   Plus,
+  QrCode,
   Radio,
   Send,
   ShieldAlert,
   Trash2,
+  Users,
   Volume2,
   VolumeX,
   Wifi,
   WifiOff,
+  X,
   XCircle,
 } from "lucide-react";
 import {
+  analyzeHazardPhotoInCloud,
   checkLocalModelStatus,
   downloadLocalModel,
   generateCloudSitRep,
@@ -47,11 +52,16 @@ import {
 } from "@/lib/survival-tools";
 import {
   loadIncidents,
+  loadSurvivors,
   loadTelemetryLog,
   saveIncidents,
+  saveSurvivors,
   saveTelemetryLog,
   type IncidentEntry,
+  type SurvivorProfile,
+  type TriageSeverity,
 } from "@/lib/incident-store";
+import { RescueQrModal } from "@/components/RescueQrModal";
 
 function getCategoryIcon(category: EmergencyProtocol["category"]) {
   switch (category) {
@@ -63,6 +73,17 @@ function getCategoryIcon(category: EmergencyProtocol["category"]) {
       return <Flame className="h-4 w-4 text-orange-600" />;
     case "medical":
       return <HeartPulse className="h-4 w-4 text-rose-600" />;
+  }
+}
+
+function getSeverityStyle(sev: TriageSeverity) {
+  switch (sev) {
+    case "RED":
+      return "bg-red-100 text-red-800 border-red-200";
+    case "YELLOW":
+      return "bg-amber-100 text-amber-800 border-amber-200";
+    case "GREEN":
+      return "bg-emerald-100 text-emerald-800 border-emerald-200";
   }
 }
 
@@ -82,15 +103,29 @@ export default function Home() {
     "Earthquake just stopped, I smell gas in the kitchen and my elderly mother is in the living room."
   );
   const [locationNote, setLocationNote] = useState("Kadikoy, Istanbul — 3rd floor, Apt 6");
-  const [peopleCount, setPeopleCount] = useState("2 people (1 elderly)");
   const [gpsText, setGpsText] = useState<string>("");
   const [gpsLoading, setGpsLoading] = useState(false);
 
-  // Survival tools
+  // Survivor Roster
+  const [survivors, setSurvivors] = useState<SurvivorProfile[]>([]);
+  const [newName, setNewName] = useState("");
+  const [newSeverity, setNewSeverity] = useState<TriageSeverity>("YELLOW");
+  const [newNote, setNewNote] = useState("");
+
+  // Multimodal Hazard Photo
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [photoBase64, setPhotoBase64] = useState<string | null>(null);
+  const [photoMime, setPhotoMime] = useState<string>("image/jpeg");
+  const [photoAssessment, setPhotoAssessment] = useState<string>("");
+  const [photoTelemetry, setPhotoTelemetry] = useState<HybridTelemetry | null>(null);
+  const [photoLoading, setPhotoLoading] = useState(false);
+
+  // Survival tools & modals
   const [sosPlaying, setSosPlaying] = useState(false);
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [showInspector, setShowInspector] = useState(false);
+  const [showQrModal, setShowQrModal] = useState(false);
 
   // Persistent offline logs
   const [incidents, setIncidents] = useState<IncidentEntry[]>([]);
@@ -119,6 +154,7 @@ export default function Home() {
     setOnline(navigator.onLine);
     setIncidents(loadIncidents());
     setTelemetryLog(loadTelemetryLog());
+    setSurvivors(loadSurvivors());
 
     const onOnline = () => setOnline(true);
     const onOffline = () => setOnline(false);
@@ -133,6 +169,21 @@ export default function Home() {
       stopSpeaking();
     };
   }, []);
+
+  const survivorsSummary = survivors
+    .map((s) => `${s.name} [${s.severity}]${s.note ? `: ${s.note}` : ""}`)
+    .join("; ");
+
+  const qrMessageBody = [
+    "PULSELINE SOS",
+    `LOC: ${locationNote || "Unknown"}`,
+    `GPS: ${gpsText || "None"}`,
+    `HAZARD: ${selectedProtocol.titleEn}`,
+    `PEOPLE (${survivors.length}): ${survivorsSummary || "None"}`,
+    `NOTE: ${situation.slice(0, 100)}`,
+  ].join(" | ");
+
+  const qrPayload = `SMSTO:112:${qrMessageBody}`;
 
   function recordTelemetry(t: HybridTelemetry) {
     setTelemetryLog((prev) => {
@@ -150,7 +201,7 @@ export default function Home() {
       protocolTitle: selectedProtocol.titleEn,
       note: noteText.trim(),
       location: locationNote,
-      peopleCount,
+      peopleCount: `${survivors.length} people`,
       gps: gpsText || undefined,
       syncedToCloud: false,
     };
@@ -159,6 +210,68 @@ export default function Home() {
       saveIncidents(next);
       return next;
     });
+  }
+
+  function handleAddSurvivor() {
+    if (!newName.trim()) return;
+    const item: SurvivorProfile = {
+      id: `s-${Date.now()}`,
+      name: newName.trim(),
+      severity: newSeverity,
+      note: newNote.trim(),
+    };
+    setSurvivors((prev) => {
+      const next = [...prev, item];
+      saveSurvivors(next);
+      return next;
+    });
+    setNewName("");
+    setNewNote("");
+  }
+
+  function handleRemoveSurvivor(id: string) {
+    setSurvivors((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      saveSurvivors(next);
+      return next;
+    });
+  }
+
+  function handlePhotoUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setPhotoAssessment("");
+    setPhotoMime(file.type || "image/jpeg");
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = reader.result as string;
+      setPhotoPreview(dataUrl);
+      const base64 = dataUrl.split(",")[1] || "";
+      setPhotoBase64(base64);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function handleAnalyzePhoto() {
+    if (!online || !photoBase64 || photoLoading) return;
+    setPhotoLoading(true);
+    setError(null);
+    try {
+      const res = await analyzeHazardPhotoInCloud({
+        base64Data: photoBase64,
+        mimeType: photoMime,
+        userNote: `${selectedProtocol.titleEn}: ${situation}`,
+      });
+      setPhotoAssessment(res.text);
+      setPhotoTelemetry(res.telemetry);
+      recordTelemetry(res.telemetry);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Cloud Vision analysis failed.");
+    } finally {
+      setPhotoLoading(false);
+    }
   }
 
   function clearIncidents() {
@@ -232,7 +345,7 @@ export default function Home() {
     stopSpeaking();
     setSpeaking(false);
     try {
-      const res = await runEmergencyTriage(situation, selectedProtocol, mode);
+      const res = await runEmergencyTriage(situation, selectedProtocol, mode, survivorsSummary);
       setTriageOutput(res.text);
       setTriageTelemetry(res.telemetry);
       recordTelemetry(res.telemetry);
@@ -263,15 +376,16 @@ export default function Home() {
         situation,
         protocolTitle: selectedProtocol.titleEn,
         locationNote,
-        peopleCount,
+        peopleCount: `${survivors.length} people`,
         gps: gpsText || undefined,
         timelineSummary: timelineSummary || undefined,
+        survivorsSummary: survivorsSummary || undefined,
+        photoAssessment: photoAssessment || undefined,
       });
       setSitRepOutput(res.text);
       setSitRepTelemetry(res.telemetry);
       recordTelemetry(res.telemetry);
 
-      // Mark queued offline events as synced
       setIncidents((prev) => {
         const next = prev.map((e) => ({ ...e, syncedToCloud: true }));
         saveIncidents(next);
@@ -319,12 +433,21 @@ export default function Home() {
             <div>
               <h1 className="text-lg font-bold tracking-tight text-slate-900">PulseLine</h1>
               <p className="text-xs text-slate-500">
-                Offline-First Disaster Triage &amp; Rescue Command
+                Offline-First Disaster Triage &amp; Multimodal Rescue Command
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Offline Rescue QR */}
+            <button
+              onClick={() => setShowQrModal(true)}
+              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+            >
+              <QrCode className="h-3.5 w-3.5 text-red-600" />
+              Rescue QR
+            </button>
+
             {/* Offline Acoustic SOS Whistle */}
             <button
               onClick={handleToggleSos}
@@ -335,14 +458,14 @@ export default function Home() {
               }`}
             >
               <Radio className="h-3.5 w-3.5" />
-              {sosPlaying ? "Stop SOS Whistle" : "SOS Whistle (3kHz)"}
+              {sosPlaying ? "Stop SOS" : "SOS Whistle"}
             </button>
 
             <button
               onClick={() => setLang(lang === "en" ? "tr" : "en")}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
-              {lang === "en" ? "EN / TR" : "TR / EN"}
+              {lang.toUpperCase()}
             </button>
 
             <button
@@ -354,7 +477,7 @@ export default function Home() {
               }`}
             >
               <Activity className="h-3.5 w-3.5" />
-              Hybrid Inspector ({telemetryLog.length})
+              Inspector ({telemetryLog.length})
             </button>
 
             <div
@@ -365,14 +488,14 @@ export default function Home() {
               }`}
             >
               {online ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
-              {online ? "Online" : "Offline — Local Mode"}
+              {online ? "Online" : "Offline"}
             </div>
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl space-y-5 px-4 py-5">
-        {/* Optional Hybrid Inspector Drawer (For Judges & Power Users) */}
+        {/* Optional Hybrid Inspector Drawer */}
         {showInspector && (
           <section className="rounded-xl border border-slate-300 bg-white p-4 shadow-xs space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
@@ -382,10 +505,10 @@ export default function Home() {
               </div>
               <div className="flex flex-wrap gap-2 text-xs">
                 <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 border border-emerald-200">
-                  On-Device Calls: {onDeviceCalls}
+                  On-Device: {onDeviceCalls}
                 </span>
                 <span className="rounded-md bg-blue-50 px-2 py-0.5 font-semibold text-blue-700 border border-blue-200">
-                  Cloud Calls: {cloudCalls}
+                  Cloud: {cloudCalls}
                 </span>
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
                   Nano: {localStatus}
@@ -394,8 +517,8 @@ export default function Home() {
             </div>
             {telemetryLog.length === 0 ? (
               <p className="text-xs text-slate-400">
-                No hybrid inference calls recorded yet. Run Triage or Cloud SitRep to inspect live
-                routing.
+                No hybrid inference calls recorded yet. Run Triage, Vision, or SitRep to inspect
+                live routing.
               </p>
             ) : (
               <div className="max-h-40 overflow-y-auto space-y-1.5">
@@ -414,7 +537,7 @@ export default function Home() {
                       >
                         {t.inferenceSource}
                       </span>
-                      <span className="text-slate-600">Mode: {t.requestedMode}</span>
+                      <span className="text-slate-600">{t.requestedMode}</span>
                     </div>
                     <div className="flex items-center gap-3 text-slate-500">
                       <span>{t.latencyMs} ms</span>
@@ -470,7 +593,7 @@ export default function Home() {
               {gpsText || "Not captured yet"}
             </p>
             <p className="text-xs text-slate-500">
-              Uses device GPS chip (no cellular internet needed).
+              Uses device GPS chip (attached to QR &amp; SitRep).
             </p>
           </div>
 
@@ -490,96 +613,168 @@ export default function Home() {
               {incidents.length} Logged Event{incidents.length === 1 ? "" : "s"}
             </p>
             <p className="text-xs text-slate-500">
-              Saved locally; synthesized by Cloud Gemini once online.
+              Stored locally; synced to Cloud Gemini when online.
             </p>
           </div>
         </section>
 
         {/* Main 2-Column Workspace */}
         <div className="grid gap-6 lg:grid-cols-12">
-          {/* Left Column: Verified Offline Protocols (Interactive Checklist) */}
-          <section className="lg:col-span-5 space-y-3">
-            <h2 className="text-sm font-semibold text-slate-800">
-              1. Verified Offline Protocols (Interactive)
-            </h2>
+          {/* Left Column: Verified Offline Protocols + Survivor Roster */}
+          <section className="lg:col-span-5 space-y-5">
+            <div className="space-y-3">
+              <h2 className="text-sm font-semibold text-slate-800">
+                1. Verified Offline Protocols (Interactive)
+              </h2>
 
-            <div className="grid grid-cols-2 gap-2">
-              {EMERGENCY_PROTOCOLS.map((p) => {
-                const active = p.id === selectedProtocol.id;
-                return (
-                  <button
-                    key={p.id}
-                    onClick={() => setSelectedProtocol(p)}
-                    className={`flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition ${
-                      active
-                        ? "border-red-600 bg-red-50/70 text-slate-900"
-                        : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
-                    }`}
-                  >
-                    {getCategoryIcon(p.category)}
-                    <span className="text-xs font-semibold leading-snug">
-                      {lang === "en" ? p.titleEn : p.titleTr}
-                    </span>
-                  </button>
-                );
-              })}
+              <div className="grid grid-cols-2 gap-2">
+                {EMERGENCY_PROTOCOLS.map((p) => {
+                  const active = p.id === selectedProtocol.id;
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => setSelectedProtocol(p)}
+                      className={`flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition ${
+                        active
+                          ? "border-red-600 bg-red-50/70 text-slate-900"
+                          : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
+                      }`}
+                    >
+                      {getCategoryIcon(p.category)}
+                      <span className="text-xs font-semibold leading-snug">
+                        {lang === "en" ? p.titleEn : p.titleTr}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    {lang === "en" ? selectedProtocol.titleEn : selectedProtocol.titleTr}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {lang === "en" ? selectedProtocol.summaryEn : selectedProtocol.summaryTr}
+                  </p>
+                </div>
+
+                <ul className="space-y-1.5 text-xs text-slate-700">
+                  {(lang === "en" ? selectedProtocol.stepsEn : selectedProtocol.stepsTr).map(
+                    (step, i) => {
+                      const key = `${selectedProtocol.id}-${i}`;
+                      const done = Boolean(checkedSteps[key]);
+                      return (
+                        <li key={key}>
+                          <button
+                            onClick={() => toggleStep(key)}
+                            className={`flex w-full items-start gap-2 rounded-lg p-1.5 text-left transition hover:bg-slate-50 ${
+                              done ? "text-slate-400 line-through" : "text-slate-800"
+                            }`}
+                          >
+                            {done ? (
+                              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                            ) : (
+                              <Circle className="mt-0.5 h-4 w-4 shrink-0 text-slate-300" />
+                            )}
+                            <span className="leading-relaxed">{step}</span>
+                          </button>
+                        </li>
+                      );
+                    }
+                  )}
+                </ul>
+
+                <div className="rounded-lg border border-red-200 bg-red-50 p-3 space-y-1.5">
+                  <p className="text-xs font-semibold text-red-800">
+                    {lang === "en" ? "Critical Do-Nots" : "Kesinlikle Yapma"}
+                  </p>
+                  {(lang === "en" ? selectedProtocol.doNotEn : selectedProtocol.doNotTr).map(
+                    (d, i) => (
+                      <p key={i} className="flex items-start gap-1.5 text-xs text-red-700">
+                        <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
+                        <span>{d}</span>
+                      </p>
+                    )
+                  )}
+                </div>
+
+                <p className="text-[11px] text-slate-400">{selectedProtocol.source}</p>
+              </div>
             </div>
 
+            {/* Survivor Triage Roster */}
             <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  {lang === "en" ? selectedProtocol.titleEn : selectedProtocol.titleTr}
-                </h3>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  {lang === "en" ? selectedProtocol.summaryEn : selectedProtocol.summaryTr}
-                </p>
+              <div className="flex items-center justify-between">
+                <h2 className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
+                  <Users className="h-4 w-4 text-slate-600" />
+                  Survivor Triage Roster ({survivors.length})
+                </h2>
+                <span className="text-[11px] text-slate-400">Fed into AI &amp; QR</span>
               </div>
 
-              <ul className="space-y-2 text-xs text-slate-700">
-                {(lang === "en" ? selectedProtocol.stepsEn : selectedProtocol.stepsTr).map(
-                  (step, i) => {
-                    const key = `${selectedProtocol.id}-${i}`;
-                    const done = Boolean(checkedSteps[key]);
-                    return (
-                      <li key={key}>
-                        <button
-                          onClick={() => toggleStep(key)}
-                          className={`flex w-full items-start gap-2 rounded-lg p-1.5 text-left transition hover:bg-slate-50 ${
-                            done ? "text-slate-400 line-through" : "text-slate-800"
-                          }`}
-                        >
-                          {done ? (
-                            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                          ) : (
-                            <Circle className="mt-0.5 h-4 w-4 shrink-0 text-slate-300" />
-                          )}
-                          <span className="leading-relaxed">{step}</span>
-                        </button>
-                      </li>
-                    );
-                  }
-                )}
-              </ul>
-
-              <div className="rounded-lg border border-red-200 bg-red-50 p-3 space-y-1.5">
-                <p className="text-xs font-semibold text-red-800">
-                  {lang === "en" ? "Critical Do-Nots" : "Kesinlikle Yapma"}
-                </p>
-                {(lang === "en" ? selectedProtocol.doNotEn : selectedProtocol.doNotTr).map(
-                  (d, i) => (
-                    <p key={i} className="flex items-start gap-1.5 text-xs text-red-700">
-                      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
-                      <span>{d}</span>
-                    </p>
-                  )
-                )}
+              <div className="space-y-1.5">
+                {survivors.map((s) => (
+                  <div
+                    key={s.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold ${getSeverityStyle(
+                          s.severity
+                        )}`}
+                      >
+                        {s.severity}
+                      </span>
+                      <div className="truncate">
+                        <span className="font-semibold text-slate-900">{s.name}</span>
+                        {s.note && <span className="text-slate-500"> — {s.note}</span>}
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => handleRemoveSurvivor(s.id)}
+                      className="text-slate-400 hover:text-red-600"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
               </div>
 
-              <p className="text-[11px] text-slate-400">{selectedProtocol.source}</p>
+              <div className="grid grid-cols-12 gap-1.5 pt-1">
+                <input
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Name / Age"
+                  className="col-span-4 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
+                />
+                <select
+                  value={newSeverity}
+                  onChange={(e) => setNewSeverity(e.target.value as TriageSeverity)}
+                  className="col-span-3 rounded-lg border border-slate-200 px-2 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
+                >
+                  <option value="RED">RED</option>
+                  <option value="YELLOW">YELLOW</option>
+                  <option value="GREEN">GREEN</option>
+                </select>
+                <input
+                  value={newNote}
+                  onChange={(e) => setNewNote(e.target.value)}
+                  placeholder="Injury / need"
+                  className="col-span-3 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
+                />
+                <button
+                  onClick={handleAddSurvivor}
+                  className="col-span-2 flex items-center justify-center rounded-lg bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           </section>
 
-          {/* Right Column: Voice-Enabled Offline Triage + Incident Timeline + Cloud SitRep */}
+          {/* Right Column: Voice Triage + Multimodal Hazard Vision + Cloud SitRep */}
           <section className="lg:col-span-7 space-y-5">
             {/* Guided AI Triage */}
             <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3.5">
@@ -683,12 +878,81 @@ export default function Home() {
               )}
             </div>
 
+            {/* Multimodal Hazard Photo Analysis (Cloud Vision) */}
+            <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                  <Camera className="h-4 w-4 text-slate-600" />
+                  3. Multimodal Hazard Photo Analysis (Cloud Vision)
+                </h2>
+                <span className="text-[11px] text-slate-400">
+                  Crack, gas valve, or debris photo
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="cursor-pointer rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                  Capture / Upload Photo
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handlePhotoUpload}
+                    className="hidden"
+                  />
+                </label>
+
+                {photoPreview && (
+                  <button
+                    onClick={handleAnalyzePhoto}
+                    disabled={!online || photoLoading}
+                    className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
+                  >
+                    <Cloud className="h-3.5 w-3.5" />
+                    {photoLoading
+                      ? "Analyzing Photo..."
+                      : online
+                      ? "Analyze Photo (Cloud Gemini Vision)"
+                      : "Queued — Will Analyze When Online"}
+                  </button>
+                )}
+              </div>
+
+              {photoPreview && (
+                <div className="flex flex-col sm:flex-row gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={photoPreview}
+                    alt="Uploaded hazard"
+                    className="h-28 w-28 shrink-0 rounded-lg object-cover border border-slate-200"
+                  />
+                  <div className="flex-1 text-xs text-slate-700 space-y-1">
+                    {photoAssessment ? (
+                      <>
+                        <p className="font-semibold text-slate-900">
+                          Visual Assessment ({photoTelemetry?.inferenceSource} •{" "}
+                          {photoTelemetry?.latencyMs} ms)
+                        </p>
+                        <div className="whitespace-pre-wrap leading-relaxed">{photoAssessment}</div>
+                      </>
+                    ) : (
+                      <p className="text-slate-500">
+                        {online
+                          ? "Photo ready. Click Analyze Photo to run Cloud Gemini Vision."
+                          : "Saved locally while offline. On-Device Gemini Nano handles text triage now; Cloud Vision will analyze this photo once signal returns."}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Persistent Offline Timeline + Cloud Rescue SitRep */}
             <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3.5">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
                   <FileText className="h-4 w-4 text-slate-600" />
-                  3. Offline Timeline &amp; Cloud Rescue SitRep
+                  4. Offline Timeline &amp; Cloud Rescue SitRep
                 </h2>
                 {incidents.length > 0 && (
                   <button
@@ -725,20 +989,12 @@ export default function Home() {
                 </div>
               )}
 
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <input
-                  value={locationNote}
-                  onChange={(e) => setLocationNote(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-slate-50/50 px-3 py-2 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
-                  placeholder="Location / Floor / Landmark"
-                />
-                <input
-                  value={peopleCount}
-                  onChange={(e) => setPeopleCount(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-slate-50/50 px-3 py-2 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
-                  placeholder="People affected / Injuries"
-                />
-              </div>
+              <input
+                value={locationNote}
+                onChange={(e) => setLocationNote(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-slate-50/50 px-3 py-2 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+                placeholder="Location / Floor / Landmark"
+              />
 
               <button
                 onClick={handleSitRep}
@@ -747,7 +1003,7 @@ export default function Home() {
               >
                 <Cloud className="h-4 w-4" />
                 {sitRepLoading
-                  ? "Synthesizing Timeline in Cloud..."
+                  ? "Synthesizing Roster, Photo & Timeline in Cloud..."
                   : online
                   ? `Sync ${pendingSyncCount || incidents.length || 1} Event(s) & Generate Bilingual SitRep (Cloud)`
                   : `Offline — ${pendingSyncCount} Event(s) Queued for Cloud Sync`}
@@ -777,6 +1033,8 @@ export default function Home() {
           </section>
         </div>
       </main>
+
+      <RescueQrModal open={showQrModal} onClose={() => setShowQrModal(false)} payload={qrPayload} />
     </div>
   );
 }
