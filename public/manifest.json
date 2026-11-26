@@ -1,0 +1,17 @@
+{
+  "name": "PulseLine — Offline-First Hybrid AI Disaster Assistant",
+  "short_name": "PulseLine",
+  "description": "Offline-first disaster triage powered by Firebase AI Logic Hybrid Inference (Gemini Nano on-device + Cloud Gemini SitRep).",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#dc2626",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
