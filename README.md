@@ -7,6 +7,7 @@
 
 [![BuildHybridAI 2026](https://img.shields.io/badge/%23BuildHybridAI-2026-dc2626?style=for-the-badge)](https://buildhybridai2026.devpost.com)
 [![Live Demo](https://img.shields.io/badge/Live_Demo-Firebase_Hosting-0f172a?style=for-the-badge&logo=firebase)](https://pulseline-hybrid-ai.web.app)
+[![Demo Video](https://img.shields.io/badge/Demo_Video-YouTube-ef4444?style=for-the-badge&logo=youtube)](https://youtu.be/RerBmY0gob8)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981?style=for-the-badge)](./LICENSE)
 [![PWA Ready](https://img.shields.io/badge/PWA-Offline_First-2563eb?style=for-the-badge)](./public/sw.js)
 

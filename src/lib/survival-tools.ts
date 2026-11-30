@@ -81,13 +81,28 @@ export function stopSosWhistle(onStateChange?: (active: boolean) => void) {
 /**
  * Reads emergency guidance aloud using browser SpeechSynthesis (works offline).
  */
-export function speakText(text: string, lang = "en-US") {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+export function speakText(text: string, lang = "en-US", onEnd?: () => void) {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    onEnd?.();
+    return;
+  }
   window.speechSynthesis.cancel();
   const clean = text.replace(/\*\*/g, "").replace(/\*/g, "");
   const utterance = new SpeechSynthesisUtterance(clean);
   utterance.lang = lang;
+  // Prefer an installed voice for the language (prefer local voices: they work offline).
+  const prefix = lang.split("-")[0].toLowerCase();
+  const voices = window.speechSynthesis
+    .getVoices()
+    .filter((v) => v.lang.toLowerCase().startsWith(prefix));
+  const voice = voices.find((v) => v.localService) ?? voices[0];
+  if (voice) utterance.voice = voice;
   utterance.rate = 0.95; // Slightly slower & calmer for emergency clarity
+  // Fires when reading finishes, fails, or is cancelled (stopSpeaking / a new speakText).
+  if (onEnd) {
+    utterance.onend = onEnd;
+    utterance.onerror = onEnd;
+  }
   window.speechSynthesis.speak(utterance);
 }
 
@@ -96,13 +111,21 @@ export function stopSpeaking() {
   window.speechSynthesis.cancel();
 }
 
+/** Thrown when the device has no Geolocation API (the UI shows a translated message). */
+export class GeolocationUnsupportedError extends Error {
+  constructor() {
+    super("Geolocation is not supported on this device.");
+    this.name = "GeolocationUnsupportedError";
+  }
+}
+
 /**
  * Captures GPS coordinates from the device's GPS chip (works without cellular internet).
  */
 export function getDeviceGps(): Promise<{ lat: number; lng: number; accuracy: number }> {
   return new Promise((resolve, reject) => {
     if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
-      reject(new Error("Geolocation is not supported on this device."));
+      reject(new GeolocationUnsupportedError());
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -122,10 +145,15 @@ export function getDeviceGps(): Promise<{ lat: number; lng: number; accuracy: nu
 /**
  * Starts browser SpeechRecognition (if supported) to dictate emergency situation hands-free.
  */
+export type VoiceDictationError =
+  | { kind: "unsupported" }
+  | { kind: "error"; code: string };
+
 export function startVoiceDictation(
   onResult: (transcript: string) => void,
   onEnd: () => void,
-  onError: (msg: string) => void
+  onError: (err: VoiceDictationError) => void,
+  lang = "en-US"
 ) {
   if (typeof window === "undefined") return null;
   const SpeechRec =
@@ -133,7 +161,7 @@ export function startVoiceDictation(
     (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
 
   if (!SpeechRec) {
-    onError("Voice dictation is not supported in this browser.");
+    onError({ kind: "unsupported" });
     onEnd();
     return null;
   }
@@ -149,7 +177,7 @@ export function startVoiceDictation(
     stop: () => void;
   })();
 
-  recognition.lang = "en-US";
+  recognition.lang = lang;
   recognition.interimResults = false;
   recognition.maxAlternatives = 1;
 
@@ -158,7 +186,7 @@ export function startVoiceDictation(
     if (transcript) onResult(transcript);
   };
   recognition.onerror = (event) => {
-    onError(`Voice input error: ${event.error}`);
+    onError({ kind: "error", code: event.error });
   };
   recognition.onend = onEnd;
 

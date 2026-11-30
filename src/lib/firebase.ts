@@ -38,13 +38,19 @@ export function initFirebaseAppCheck(): AppCheck | null {
   if (cachedAppCheck) return cachedAppCheck;
 
   const siteKey = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY;
-  const debugToken = process.env.NEXT_PUBLIC_APP_CHECK_DEBUG_TOKEN;
+
+  // Debug tokens must never ship in a production bundle. `process.env.NODE_ENV`
+  // is replaced with a literal at build time, so in `next build` these
+  // branches become dead code and the token string is stripped by the minifier.
+  const isDev = process.env.NODE_ENV === "development";
+  const debugToken = isDev ? process.env.NEXT_PUBLIC_APP_CHECK_DEBUG_TOKEN : undefined;
+  const debugMode = isDev ? process.env.NEXT_PUBLIC_APP_CHECK_DEBUG === "true" : false;
 
   if (!siteKey && !debugToken) return null;
 
   if (debugToken) {
     (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN = debugToken;
-  } else if (process.env.NEXT_PUBLIC_APP_CHECK_DEBUG === "true") {
+  } else if (debugMode) {
     (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN = true;
   }
 

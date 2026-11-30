@@ -3,14 +3,16 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { QrCode, X } from "lucide-react";
+import type { Strings } from "@/i18n/strings";
 
 interface RescueQrModalProps {
   open: boolean;
   onClose: () => void;
   payload: string;
+  strings: Strings;
 }
 
-export function RescueQrModal({ open, onClose, payload }: RescueQrModalProps) {
+export function RescueQrModal({ open, onClose, payload, strings: t }: RescueQrModalProps) {
   const [dataUrl, setDataUrl] = useState<string>("");
 
   useEffect(() => {
@@ -35,10 +37,12 @@ export function RescueQrModal({ open, onClose, payload }: RescueQrModalProps) {
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
             <QrCode className="h-5 w-5 text-red-600" />
-            Offline Rescue QR Beacon
+            {t.qrTitle}
           </div>
           <button
             onClick={onClose}
+            aria-label={t.close}
+            title={t.close}
             className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
           >
             <X className="h-5 w-5" />
@@ -46,17 +50,18 @@ export function RescueQrModal({ open, onClose, payload }: RescueQrModalProps) {
         </div>
 
         <p className="text-xs text-slate-600">
-          Works <strong>100% offline</strong>. Rescue responders or nearby devices can scan this QR
-          to immediately read your location, GPS, survivor roster, and hazard status.
+          {t.qrBody1}
+          <strong>{t.qrBodyOffline}</strong>
+          {t.qrBody2}
         </p>
 
         <div className="flex justify-center rounded-xl border border-slate-200 bg-slate-50 p-4">
           {dataUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={dataUrl} alt="Offline Rescue QR Code" className="h-64 w-64 rounded-lg" />
+            <img src={dataUrl} alt={t.qrAlt} className="h-64 w-64 rounded-lg" />
           ) : (
             <div className="flex h-64 w-64 items-center justify-center text-xs text-slate-400">
-              Generating QR...
+              {t.qrGenerating}
             </div>
           )}
         </div>

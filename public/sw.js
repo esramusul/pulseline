@@ -1,5 +1,11 @@
-const CACHE_NAME = "pulseline-v6";
+// v7: bumped so any error page cached by older versions is purged on activate.
+const CACHE_NAME = "pulseline-v7";
 const APP_SHELL = ["/", "/index.html", "/manifest.json", "/icon.svg"];
+
+/** Only successful (2xx), same-origin responses may enter the cache. */
+function isCacheable(res) {
+  return Boolean(res && res.ok && res.type === "basic");
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -32,7 +38,7 @@ self.addEventListener("message", (event) => {
           event.data.urls.map(async (u) => {
             try {
               const res = await fetch(u);
-              if (res && res.ok) {
+              if (isCacheable(res)) {
                 await cache.put(u, res);
               }
             } catch {
@@ -59,8 +65,11 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put("/", copy));
+          // Only cache a healthy app shell; never overwrite it with a 404/5xx or redirect.
+          if (isCacheable(res) && !res.redirected) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put("/", copy));
+          }
           return res;
         })
         .catch(async () => {
@@ -80,7 +89,7 @@ self.addEventListener("fetch", (event) => {
       if (cached) return cached;
       return fetch(req)
         .then((res) => {
-          if (res && res.status === 200) {
+          if (isCacheable(res)) {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
           }

@@ -1,4 +1,5 @@
 import type { HybridTelemetry } from "./hybrid-ai";
+import { createPersistentStore } from "./use-persistent-store";
 
 export interface IncidentEntry {
   id: string;
@@ -78,15 +79,23 @@ export function saveTelemetryLog(entries: HybridTelemetry[]): void {
   }
 }
 
+/**
+ * Example survivors are seeded only on the very first launch (no stored key yet).
+ * Once anything is stored — including an empty list the user cleared on purpose —
+ * the stored value is respected and the examples never come back.
+ */
 export function loadSurvivors(): SurvivorProfile[] {
-  if (typeof window === "undefined") return DEFAULT_SURVIVORS;
+  if (typeof window === "undefined") return [];
   try {
     const raw = localStorage.getItem(SURVIVORS_KEY);
-    if (!raw) return DEFAULT_SURVIVORS;
+    if (raw === null) {
+      saveSurvivors(DEFAULT_SURVIVORS);
+      return DEFAULT_SURVIVORS;
+    }
     const parsed = JSON.parse(raw) as SurvivorProfile[];
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_SURVIVORS;
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return DEFAULT_SURVIVORS;
+    return [];
   }
 }
 
@@ -98,3 +107,21 @@ export function saveSurvivors(entries: SurvivorProfile[]): void {
     // ignore quota errors
   }
 }
+
+export const incidentsStore = createPersistentStore<IncidentEntry[]>({
+  load: loadIncidents,
+  save: saveIncidents,
+  serverValue: [],
+});
+
+export const telemetryStore = createPersistentStore<HybridTelemetry[]>({
+  load: loadTelemetryLog,
+  save: saveTelemetryLog,
+  serverValue: [],
+});
+
+export const survivorsStore = createPersistentStore<SurvivorProfile[]>({
+  load: loadSurvivors,
+  save: saveSurvivors,
+  serverValue: [],
+});

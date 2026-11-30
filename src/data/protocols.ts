@@ -10,6 +10,7 @@ export interface EmergencyProtocol {
   doNotEn: string[];
   doNotTr: string[];
   source: string;
+  sourceTr: string;
 }
 
 /**
@@ -47,6 +48,7 @@ export const EMERGENCY_PROTOCOLS: EmergencyProtocol[] = [
       "Gaz kaçağı kontrolü yapmadan kibrit/çakmak yakma.",
     ],
     source: "Based on public AFAD & IFRC Earthquake Safety Guides",
+    sourceTr: "AFAD ve IFRC'nin kamuya açık deprem güvenliği rehberlerine dayanır",
   },
   {
     id: "trapped_debris",
@@ -76,6 +78,7 @@ export const EMERGENCY_PROTOCOLS: EmergencyProtocol[] = [
       "Ateş yakma ve üzerindeki ağır molozları oynatma.",
     ],
     source: "Based on public AFAD & Red Cross Search-and-Rescue Preparedness Guides",
+    sourceTr: "AFAD ve Kızılhaç'ın kamuya açık arama-kurtarma hazırlık rehberlerine dayanır",
   },
   {
     id: "gas_leak",
@@ -105,6 +108,7 @@ export const EMERGENCY_PROTOCOLS: EmergencyProtocol[] = [
       "Kibrit/çakmak yakma ve sızıntı yakınında araç çalıştırma.",
     ],
     source: "Based on public AFAD & Red Cross Post-Earthquake Utility Safety Guides",
+    sourceTr: "AFAD ve Kızılhaç'ın kamuya açık deprem sonrası tesisat güvenliği rehberlerine dayanır",
   },
   {
     id: "severe_bleeding",
@@ -134,5 +138,6 @@ export const EMERGENCY_PROTOCOLS: EmergencyProtocol[] = [
       "Hayati tehlike yoksa boyun/omurga yaralanması şüphesi olan kişiyi hareket ettirme.",
     ],
     source: "Based on public IFRC / Red Cross First Aid Guidelines",
+    sourceTr: "IFRC / Kızılhaç'ın kamuya açık ilk yardım rehberlerine dayanır",
   },
 ];

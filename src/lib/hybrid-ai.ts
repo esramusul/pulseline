@@ -8,6 +8,26 @@ export type LocalModelStatus =
   | "unavailable"
   | "unsupported";
 
+export type AppLang = "en" | "tr";
+
+/** Thrown when Firebase env vars are missing (the UI shows a translated message). */
+export class FirebaseNotConfiguredError extends Error {
+  constructor() {
+    super(
+      "Firebase is not configured yet. Copy .env.local.example to .env.local and add your Firebase keys."
+    );
+    this.name = "FirebaseNotConfiguredError";
+  }
+}
+
+/** Thrown when Chrome's Built-in AI (LanguageModel) API is missing. */
+export class LocalModelUnsupportedError extends Error {
+  constructor() {
+    super("Chrome Built-in AI (LanguageModel.create) is not available.");
+    this.name = "LocalModelUnsupportedError";
+  }
+}
+
 export type HybridModeOption = "PREFER_ON_DEVICE" | "ONLY_ON_DEVICE" | "ONLY_IN_CLOUD";
 
 export interface HybridTelemetry {
@@ -44,7 +64,7 @@ export async function checkLocalModelStatus(): Promise<{
     return {
       status: "unsupported",
       detail:
-        "Chrome Built-in AI (LanguageModel API) not detected. Use Chrome 139+ with Prompt API enabled.",
+        "Chrome Built-in AI (LanguageModel API) not detected. Use Chrome 138+ with Prompt API enabled.",
     };
   }
 
@@ -87,7 +107,7 @@ export async function downloadLocalModel(
   };
 
   if (!globalAny.LanguageModel?.create) {
-    throw new Error("Chrome Built-in AI (LanguageModel.create) is not available.");
+    throw new LocalModelUnsupportedError();
   }
 
   const session = await globalAny.LanguageModel.create({
@@ -131,9 +151,7 @@ export async function generateHybridResponse(
   mode: HybridModeOption = "PREFER_ON_DEVICE"
 ): Promise<HybridGenerationResult> {
   if (!isFirebaseConfigured()) {
-    throw new Error(
-      "Firebase is not configured yet. Copy .env.local.example to .env.local and add your Firebase keys."
-    );
+    throw new FirebaseNotConfiguredError();
   }
 
   const wasOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
@@ -180,22 +198,36 @@ export async function generateHybridResponse(
  */
 export async function runEmergencyTriage(
   situation: string,
-  protocolContext: { titleEn: string; stepsEn: string[]; doNotEn: string[] },
+  protocolContext: {
+    titleEn: string;
+    stepsEn: string[];
+    doNotEn: string[];
+    titleTr: string;
+    stepsTr: string[];
+    doNotTr: string[];
+  },
   mode: HybridModeOption = "PREFER_ON_DEVICE",
-  survivorsSummary?: string
+  survivorsSummary?: string,
+  lang: AppLang = "en"
 ): Promise<HybridGenerationResult> {
+  // Ground the model in the protocol text of the same language it must answer in.
+  const tr = lang === "tr";
   const groundedPrompt = [
     "You are PulseLine, a calm offline-first disaster guidance assistant.",
-    "STRICT SAFETY RULE: Only adapt and present steps from the VERIFIED PROTOCOL below. Do NOT invent new medical procedures or medications. Keep it under 100 words, calm, clear, numbered 1-3, in English.",
+    `STRICT SAFETY RULE: Only adapt and present steps from the VERIFIED PROTOCOL below. Do NOT invent new medical procedures or medications. Keep it under 100 words, calm, clear, numbered 1-3, in ${
+      tr ? "Turkish (Türkçe)" : "English"
+    }.`,
     "",
-    `VERIFIED PROTOCOL: ${protocolContext.titleEn}`,
-    `STEPS: ${protocolContext.stepsEn.join(" | ")}`,
-    `DO NOT: ${protocolContext.doNotEn.join(" | ")}`,
+    `VERIFIED PROTOCOL: ${tr ? protocolContext.titleTr : protocolContext.titleEn}`,
+    `STEPS: ${(tr ? protocolContext.stepsTr : protocolContext.stepsEn).join(" | ")}`,
+    `DO NOT: ${(tr ? protocolContext.doNotTr : protocolContext.doNotEn).join(" | ")}`,
     survivorsSummary ? `PEOPLE PRESENT: ${survivorsSummary}` : "",
     "",
     `USER SITUATION: ${situation}`,
     "",
-    "Respond with 3 short, calm, actionable steps tailored to the people present and their situation:",
+    tr
+      ? "Respond ONLY in Turkish with 3 short, calm, actionable steps tailored to the people present and their situation:"
+      : "Respond with 3 short, calm, actionable steps tailored to the people present and their situation:",
   ]
     .filter(Boolean)
     .join("\n");
@@ -212,9 +244,10 @@ export async function analyzeHazardPhotoInCloud(params: {
   base64Data: string;
   mimeType: string;
   userNote: string;
+  lang?: AppLang;
 }): Promise<HybridGenerationResult> {
   if (!isFirebaseConfigured()) {
-    throw new Error("Firebase is not configured.");
+    throw new FirebaseNotConfiguredError();
   }
 
   const wasOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
@@ -231,10 +264,19 @@ export async function analyzeHazardPhotoInCloud(params: {
   const prompt = [
     "You are a post-earthquake safety visual triage assistant.",
     "Analyze this photo cautiously. Do NOT claim structural engineering certification; advise evacuating and calling 112 if any doubt exists.",
-    "Return a concise assessment (under 90 words) with:",
-    "- Visual Hazard Level: HIGH / MEDIUM / LOW",
-    "- What Is Visible: 1 sentence",
-    "- Immediate Safety Action: 1-2 short steps",
+    ...(params.lang === "tr"
+      ? [
+          "Return a concise assessment ONLY in Turkish (under 90 words) with:",
+          "- Görsel Tehlike Seviyesi: YÜKSEK / ORTA / DÜŞÜK",
+          "- Görülen: 1 cümle",
+          "- Acil Güvenlik Adımı: 1-2 kısa adım",
+        ]
+      : [
+          "Return a concise assessment (under 90 words) with:",
+          "- Visual Hazard Level: HIGH / MEDIUM / LOW",
+          "- What Is Visible: 1 sentence",
+          "- Immediate Safety Action: 1-2 short steps",
+        ]),
     params.userNote ? `User context: ${params.userNote}` : "",
   ]
     .filter(Boolean)
